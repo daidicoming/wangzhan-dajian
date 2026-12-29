@@ -118,6 +118,13 @@ button{font:inherit;cursor:pointer;border:0;min-height:40px}
 .modal p.center{text-align:center}
 .stars{font-size:40px;letter-spacing:6px;color:#ffb020;margin:6px 0}
 .modal .btn{margin-top:10px}
+.lbtable{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+.lbtable th,.lbtable td{padding:7px 4px;border-bottom:1px solid #ffe3ee;text-align:center}
+.lbtable th{color:var(--muted);font-weight:600;font-size:12.5px}
+.lbtable td.nick{text-align:left;font-weight:700;word-break:break-all}
+.lbtable tr.me td{background:#fff0f5;color:#d6336c}
+.nickinput{width:100%;padding:12px;border:2px solid #ffd6e4;border-radius:14px;font:inherit;font-size:16px;text-align:center;outline:none}
+.nickinput:focus{border-color:#ff8fab}
 .confetti{position:fixed;top:-12px;z-index:85;width:9px;height:14px;border-radius:3px;pointer-events:none;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(108vh) rotate(640deg)}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
@@ -148,6 +155,7 @@ button{font:inherit;cursor:pointer;border:0;min-height:40px}
     <button class="btn" id="continueBtn">继续游戏</button>
     <div class="rowbtns">
       <button class="btn ghost" id="dexBtn">玩法图鉴</button>
+      <button class="btn ghost" id="leaderboardBtn">排行榜</button>
       <button class="btn ghost" id="soundBtn">音效：开</button>
     </div>
 
@@ -242,8 +250,8 @@ var PRAISES=["太棒了！","好厉害！","漂亮！","哇哦！","继续保持
 
 /* ============ 进度（localStorage 永久保存） ============ */
 var SAVE_KEY="haoxiangxiaochuni-v1";
-var save={unlocked:1,stars:{},sound:true};
-try{var raw=localStorage.getItem(SAVE_KEY);if(raw){var p=JSON.parse(raw);if(p&&p.unlocked)save=p;}}catch(e){}
+var save={unlocked:1,stars:{},sound:true,bestScore:0};
+try{var raw=localStorage.getItem(SAVE_KEY);if(raw){var p=JSON.parse(raw);if(p&&p.unlocked){save=p;if(!save.stars)save.stars={};if(!save.bestScore)save.bestScore=0;}}}catch(e){}
 function persist(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(save));}catch(e){}}
 
 /* ============ 工具 ============ */
@@ -515,15 +523,26 @@ function checkEnd(){
     var n=G.cfg.level;
     if(!save.stars[n]||save.stars[n]<stars)save.stars[n]=stars;
     if(n>=save.unlocked&&n<1000)save.unlocked=n+1;
+    if(G.score>(save.bestScore||0))save.bestScore=G.score;
     persist();sndWin();
     if(navigator.vibrate)navigator.vibrate([90,50,90,50,160]);
     confetti();
     showModal("<h2>过关啦！</h2><div class='stars'>"+"★".repeat(stars)+"☆".repeat(3-stars)+"</div>"+
       "<p class='center'>第 "+n+" 关完成，得分 "+G.score+"，还剩 "+G.moves+" 步。</p>"+
+      (getNickname()?"":"<p class='center'>填个昵称就能上排行榜（可跳过）</p><input class='nickinput' id='mNick' maxlength='12' placeholder='昵称（2-12字）'><button class='btn ghost' id='mNickSave'>保存昵称并上榜</button>")+
       (n<1000?"<button class='btn' id='mNext'>下一关：第 "+(n+1)+" 关</button>":"<p class='center'>1000 关全部通关，你太强了！</p>")+
       "<button class='btn ghost' id='mHome'>回主页</button>");
     if(n<1000)$("mNext").onclick=function(){closeModal();newGame(n+1);};
     $("mHome").onclick=function(){closeModal();goHome();};
+    var nickBtn=$("mNickSave");
+    if(nickBtn)nickBtn.onclick=function(){
+      var v=($("mNick").value||"").trim();
+      if(v.length<2||v.length>12){$("mNick").focus();return;}
+      try{localStorage.setItem(NICK_KEY,v);}catch(e){}
+      nickBtn.textContent="已上榜："+v;nickBtn.disabled=true;$("mNick").disabled=true;
+      submitLeaderboard();
+    };
+    if(getNickname())submitLeaderboard();
   }else if(G.moves<=0){
     G.over=true;sndLose();
     if(navigator.vibrate)navigator.vibrate(120);
@@ -635,6 +654,67 @@ function showModal(html){$("modalBox").innerHTML=html;$("modal").classList.add("
 function closeModal(){$("modal").classList.remove("open");}
 $("modal").addEventListener("click",function(e){if(e.target===$("modal"))closeModal();});
 
+/* ============ 排行榜（无后端时静默降级） ============ */
+var NICK_KEY="haoxiangxiaochuni-nickname";
+var DEVICE_KEY="haoxiangxiaochuni-device-id";
+function getDeviceId(){
+  try{
+    var id=localStorage.getItem(DEVICE_KEY);
+    if(!id){
+      id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():
+        "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(c){
+          var r=Math.random()*16|0,v=c==="x"?r:(r&0x3|0x8);return v.toString(16);});
+      localStorage.setItem(DEVICE_KEY,id);
+    }
+    return id;
+  }catch(e){return "";}
+}
+function getNickname(){try{return (localStorage.getItem(NICK_KEY)||"").trim();}catch(e){return "";}}
+function escHtml(t){return String(t).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function myStats(){
+  var total=0,top=0;
+  Object.keys(save.stars||{}).forEach(function(k){total+=save.stars[k]||0;if(+k>top)top=+k;});
+  var lv=Math.max(1,top,Math.min(1000,(save.unlocked||1)-1)||1);
+  return{level:lv,stars:Math.min(3000,total,lv*3),score:Math.min(10000000,save.bestScore||0)};
+}
+function submitLeaderboard(){
+  var nick=getNickname();if(!nick)return;
+  var st=myStats();
+  try{
+    fetch("api/leaderboard",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({device_id:getDeviceId(),nickname:nick,level:st.level,stars:st.stars,score:st.score})}).catch(function(){});
+  }catch(e){}
+}
+function showLeaderboard(){
+  showModal("<h2>排行榜</h2><p class='center'>加载中…</p><button class='btn ghost' id='mClose'>关闭</button>");
+  $("mClose").onclick=closeModal;
+  var done=function(html){
+    if(!$("modal").classList.contains("open"))return;
+    showModal(html+"<button class='btn ghost' id='mClose'>关闭</button>");
+    $("mClose").onclick=closeModal;
+  };
+  try{
+    fetch("api/leaderboard?limit=50&device_id="+encodeURIComponent(getDeviceId())).then(function(r){
+      if(!r.ok)throw new Error("unavailable");
+      return r.json();
+    }).then(function(data){
+      var rows=(data&&data.leaderboard)||[];
+      if(!rows.length){done("<h2>排行榜</h2><p class='center'>还没有人上榜，过一关填个昵称，你就是第一名！</p>");return;}
+      var me=getNickname(),html="<h2>排行榜</h2><table class='lbtable'><tr><th>名次</th><th>昵称</th><th>关卡</th><th>星星</th><th>分数</th></tr>";
+      rows.forEach(function(r,i){
+        html+="<tr"+(r.nickname===me?" class='me'":"")+"><td>"+(i+1)+"</td><td class='nick'>"+escHtml(r.nickname)+
+          "</td><td>"+r.level+"</td><td>★ "+r.stars+"</td><td>"+r.score+"</td></tr>";
+      });
+      if(data.me)html+="<p class='center'>我的排名：第 "+data.me.rank+" 名 · 第 "+data.me.level+" 关 · ★ "+data.me.stars+"</p>";
+      done(html+"</table>");
+    }).catch(function(){
+      done("<h2>排行榜</h2><p class='center'>排行榜暂不可用</p>");
+    });
+  }catch(e){
+    done("<h2>排行榜</h2><p class='center'>排行榜暂不可用</p>");
+  }
+}
+
 /* ============ PWA 安装 / 下载 ============ */
 var deferredPrompt=null;
 window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();deferredPrompt=e;});
@@ -725,6 +805,7 @@ function toggleSound(){save.sound=!save.sound;persist();refreshHome();if(save.so
 $("soundBtn").onclick=toggleSound;
 $("gameSoundBtn").onclick=toggleSound;
 $("moreChapters").onclick=function(){renderChapters(10);};
+$("leaderboardBtn").onclick=function(){beep(760,0.08,"sine",0.07);showLeaderboard();};
 $("backBtn").onclick=goHome;
 $("restartBtn").onclick=function(){if(G)newGame(G.cfg.level);};
 $("hintBtn").onclick=function(){

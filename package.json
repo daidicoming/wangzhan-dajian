@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.13.1"},"description":"好想消除你：1000关三消小游戏，含排行榜后端","engines":{"node":">=18"},"main":"server.js","name":"wangzhan-dajian","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
